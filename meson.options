@@ -148,13 +148,6 @@ option(
 )
 
 option(
-    'firmware-component-name-fpga',
-    type: 'string',
-    value: '',
-    description: 'FPGA firmware component name in Type 45, it is used to avoid duplicated version object',
-)
-
-option(
     'nvidia',
     type: 'boolean',
     value: 'false',

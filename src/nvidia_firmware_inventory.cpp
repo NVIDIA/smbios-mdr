@@ -37,13 +37,6 @@ std::string filterFirmwareName(const std::string& firmwareName)
         return "";
     }
 #endif
-#ifdef FIRMWARE_COMPONENT_NAME_FPGA
-    std::string fpgaComponentName(FIRMWARE_COMPONENT_NAME_FPGA);
-    if (firmwareName.rfind(fpgaComponentName) != std::string::npos)
-    {
-        return "";
-    }
-#endif
 #ifdef FIRMWARE_COMPONENT_NAME_TPM
     std::string tpmComponentName(FIRMWARE_COMPONENT_NAME_TPM);
     if (firmwareName.rfind(tpmComponentName) != std::string::npos)

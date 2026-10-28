@@ -33,6 +33,7 @@ TEST(NvidiaFirmwareInventory, FilterFirmwareNamePassThrough)
     EXPECT_EQ(filterFirmwareName(""), "");
     EXPECT_EQ(filterFirmwareName("SomeComponent"), "SomeComponent");
     EXPECT_EQ(filterFirmwareName("BMC"), "BMC");
+    EXPECT_EQ(filterFirmwareName("HGX_FW_FPGA_0"), "HGX_FW_FPGA_0");
 }
 
 TEST(NvidiaFirmwareInventory, FilterFirmwareNameNormalizesInput)
