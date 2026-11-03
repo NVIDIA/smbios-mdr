@@ -1,5 +1,7 @@
 #include "pcieslot.hpp"
 
+#include <endian.h>
+
 #include <cstdint>
 #include <map>
 
@@ -52,6 +54,7 @@ void Pcie::pcieInfoUpdate(uint8_t* smbiosTableStorage,
     pcieLaneSize(pcieInfo->slotDataBusWidth);
     pcieIsHotPluggable(pcieInfo->characteristics2);
     pcieLocation(pcieInfo->slotDesignation, pcieInfo->length, dataIn);
+    slot::slotNumber(le16toh(pcieInfo->slotID));
 
 #ifdef SLOT_DRIVE_PRESENCE
     /* Set PCIeSlot presence based on its current Usage */

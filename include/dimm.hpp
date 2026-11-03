@@ -242,7 +242,8 @@ const std::map<uint8_t, DeviceType> dimmTypeTable = {
     {0x1c, DeviceType::LPDDR2_SDRAM}, {0x1d, DeviceType::LPDDR3_SDRAM},
     {0x1e, DeviceType::LPDDR4_SDRAM}, {0x1f, DeviceType::Logical},
     {0x20, DeviceType::HBM},          {0x21, DeviceType::HBM2},
-    {0x22, DeviceType::DDR5},         {0x23, DeviceType::LPDDR5_SDRAM}};
+    {0x22, DeviceType::DDR5},         {0x23, DeviceType::LPDDR5_SDRAM},
+    {0x25, DeviceType::MRDIMM}};
 
 const std::array<std::string, 16> detailTable{
     "Reserved",      "Other",         "Unknown",     "Fast-paged",
@@ -279,7 +280,9 @@ struct memoryLocation
 };
 
 const std::map<uint8_t, FormFactor> dimmFormFactorMap = {
-    {0x10, FormFactor::Die}};
+    {0x10, FormFactor::Die},
+    {0x12, FormFactor::CUDIMM},
+    {0x13, FormFactor::CSODIMM}};
 } // namespace smbios
 
 } // namespace phosphor

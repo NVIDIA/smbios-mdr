@@ -198,10 +198,10 @@ static constexpr const char* tpmSuffix = "/chassis/motherboard/TPM_";
 
 static constexpr const char* firmwarePath = "/xyz/openbmc_project/software";
 
-constexpr std::array<SMBIOSVersion, 8> supportedSMBIOSVersions{
+constexpr std::array<SMBIOSVersion, 9> supportedSMBIOSVersions{
     SMBIOSVersion{3, 0}, SMBIOSVersion{3, 2}, SMBIOSVersion{3, 3},
     SMBIOSVersion{3, 4}, SMBIOSVersion{3, 5}, SMBIOSVersion{3, 6},
-    SMBIOSVersion{3, 7}, SMBIOSVersion{3, 8}};
+    SMBIOSVersion{3, 7}, SMBIOSVersion{3, 8}, SMBIOSVersion{3, 9}};
 
 typedef enum
 {
