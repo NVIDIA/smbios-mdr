@@ -4,6 +4,7 @@
 #include <xyz/openbmc_project/Association/Definitions/server.hpp>
 #include <xyz/openbmc_project/Inventory/Connector/Embedded/server.hpp>
 #include <xyz/openbmc_project/Inventory/Decorator/LocationCode/server.hpp>
+#include <xyz/openbmc_project/Inventory/Decorator/Slot/server.hpp>
 #include <xyz/openbmc_project/Inventory/Item/PCIeSlot/server.hpp>
 #include <xyz/openbmc_project/Inventory/Item/server.hpp>
 
@@ -27,12 +28,15 @@ using embedded =
     sdbusplus::server::xyz::openbmc_project::inventory::connector::Embedded;
 using location =
     sdbusplus::server::xyz::openbmc_project::inventory::decorator::LocationCode;
+using slot =
+    sdbusplus::server::xyz::openbmc_project::inventory::decorator::Slot;
 using item = sdbusplus::server::xyz::openbmc_project::inventory::Item;
 using association =
     sdbusplus::server::xyz::openbmc_project::association::Definitions;
 
 class Pcie :
-    sdbusplus::server::object_t<PCIeSlot, location, embedded, item, association>
+    sdbusplus::server::object_t<PCIeSlot, location, slot, embedded, item,
+                                association>
 {
   public:
     Pcie() = delete;
@@ -45,7 +49,7 @@ class Pcie :
     Pcie(sdbusplus::bus_t& bus, const std::string& objPath,
          const uint8_t& pcieId, uint8_t* smbiosTableStorage,
          const std::string& motherboard) :
-        sdbusplus::server::object_t<PCIeSlot, location, embedded, item,
+        sdbusplus::server::object_t<PCIeSlot, location, slot, embedded, item,
                                     association>(bus, objPath.c_str()),
         pcieNum(pcieId)
     {
