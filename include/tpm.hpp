@@ -16,11 +16,13 @@
  */
 #pragma once
 #include "smbios_mdrv2.hpp"
+#include "tpm_integrity.hpp"
 
 #include <sdbusplus/asio/connection.hpp>
 #include <xyz/openbmc_project/Inventory/Decorator/Asset/server.hpp>
 #include <xyz/openbmc_project/Inventory/Item/TrustedComponent/server.hpp>
 #include <xyz/openbmc_project/Inventory/Item/server.hpp>
+#include <xyz/openbmc_project/Object/Enable/server.hpp>
 #include <xyz/openbmc_project/Software/Version/server.hpp>
 
 namespace phosphor
@@ -36,12 +38,14 @@ using asset =
 using Item = sdbusplus::server::xyz::openbmc_project::inventory::Item;
 using softwareversion =
     sdbusplus::server::xyz::openbmc_project::software::Version;
+using enable = sdbusplus::server::xyz::openbmc_project::object::Enable;
 
 constexpr uint8_t tpmMajorVersion1 = 0x01;
 constexpr uint8_t tpmMajorVersion2 = 0x02;
 
 class Tpm :
-    sdbusplus::server::object_t<trustedComponent, asset, Item, softwareversion>
+    sdbusplus::server::object_t<trustedComponent, asset, Item, softwareversion,
+                                enable>
 {
   public:
     Tpm() = delete;
@@ -51,11 +55,14 @@ class Tpm :
     Tpm(Tpm&&) = delete;
     Tpm& operator=(Tpm&&) = delete;
 
-    Tpm(sdbusplus::bus_t& bus, const std::string& objPath, const uint8_t tpmID,
-        uint8_t* smbiosTableStorage, const std::string& motherboard) :
+    Tpm(sdbusplus::asio::connection& bus, const std::string& objPath,
+        const uint8_t tpmID, uint8_t* smbiosTableStorage,
+        const std::string& motherboard) :
         sdbusplus::server::object_t<trustedComponent, asset, Item,
-                                    softwareversion>(bus, objPath.c_str()),
-        tpmId(tpmID), storage(smbiosTableStorage), motherboardPath(motherboard)
+                                    softwareversion, enable>(bus,
+                                                             objPath.c_str()),
+        bus(bus), tpmId(tpmID), storage(smbiosTableStorage),
+        motherboardPath(motherboard), objectPath(objPath)
     {
         tpmInfoUpdate(smbiosTableStorage, motherboard);
     }
@@ -63,12 +70,41 @@ class Tpm :
     void tpmInfoUpdate(uint8_t* smbiosTableStorage,
                        const std::string& motherboard);
 
+    /** @brief Whether the host reports the TPM enabled. */
+    bool isEnabled() const
+    {
+        return enabled();
+    }
+
+    /** @brief This TPM's component integrity object, or nullptr if it could
+     *  not be published. */
+    const TpmIntegrity* componentIntegrity() const
+    {
+        return integrity.get();
+    }
+
   private:
+    /** @brief Report the TPM enabled or disabled by the host, on both of its
+     *  objects. */
+    void setEnabled(bool state)
+    {
+        enabled(state);
+        if (integrity)
+        {
+            integrity->enabled(state);
+        }
+    }
+
+    sdbusplus::asio::connection& bus;
+
     uint8_t tpmId;
 
     uint8_t* storage;
 
     std::string motherboardPath;
+
+    std::string objectPath;
+
     struct TPMInfo
     {
         uint8_t type;
@@ -83,6 +119,8 @@ class Tpm :
         uint64_t characteristics;
         uint32_t oem;
     } __attribute__((packed));
+
+    std::unique_ptr<TpmIntegrity> integrity;
 
     struct TPMVersionSpec1
     {

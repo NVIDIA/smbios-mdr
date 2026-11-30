@@ -79,6 +79,8 @@ static constexpr const char* boardInterface =
     "xyz.openbmc_project.Inventory.Item.Board";
 static constexpr const char* processorModuleInterface =
     "xyz.openbmc_project.Inventory.Item.ProcessorModule";
+static constexpr const char* tpmConfigInterface =
+    "xyz.openbmc_project.Configuration.TrustedComponent";
 constexpr const int limitEntryLen = 0xff;
 
 // Avoid putting multiple interfaces with same name on same object
@@ -150,8 +152,16 @@ class MDRV2 :
                 InventoryAddedInterfaceMap interfaces;
                 m.read(objPath, interfaces);
 
+                bool tpmDeclared = false;
+#ifdef TPM_DBUS
+                if (!platformHasTpm && interfaces.contains(tpmConfigInterface))
+                {
+                    platformHasTpm = true;
+                    tpmDeclared = true;
+                }
+#endif
                 // if interface added, the inventory path could be changed
-                if (inventoryInterfaceAddedMatches(interfaces))
+                if (tpmDeclared || inventoryInterfaceAddedMatches(interfaces))
                 {
                     systemInfoUpdate();
                 }
@@ -171,6 +181,9 @@ class MDRV2 :
         smbiosDir.dir[smbiosDirIndex].dataStorage = smbiosTableStorage;
 
         agentSynchronizeData();
+#ifdef TPM_DBUS
+        lookupConfiguredTpm();
+#endif
 
         smbiosInterface->register_method("GetRecordType", [this](size_t type) {
             return getRecordType(type);
@@ -289,6 +302,12 @@ class MDRV2 :
     bool smbiosIsAvailForUpdate(uint8_t index);
     uint8_t smbiosValidFlag(uint8_t index);
     void systemInfoUpdate(void);
+#ifdef TPM_DBUS
+    /** @brief Ask the mapper once whether the platform declares a TPM. */
+    void lookupConfiguredTpm();
+    /** @brief Publish, update or remove TPM objects after a table pass. */
+    void updateTpms(const std::string& motherboard);
+#endif
 
     std::optional<size_t> getTotalSmbiosEntries(uint8_t smbiosType);
     std::vector<std::unique_ptr<Cpu>> cpus;
@@ -298,6 +317,10 @@ class MDRV2 :
     std::vector<std::unique_ptr<PcieDevice>> pcieDevices;
 #endif
     std::vector<std::unique_ptr<Tpm>> tpms;
+    bool smbiosTableReceived = false;
+    /** The platform configuration declares a TPM, so TPM_0 is kept, disabled,
+     *  while the host reports none. */
+    bool platformHasTpm = false;
     std::vector<std::unique_ptr<FirmwareInventory>> firmwareCollection;
     std::unique_ptr<System> system;
     std::vector<std::unique_ptr<Baseboard>> baseboards;

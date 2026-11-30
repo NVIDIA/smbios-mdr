@@ -272,6 +272,152 @@ TEST_F(Mdrv2Fixture, InventoryAnchorRetryTerminalStatesAreQuiescent)
     EXPECT_FALSE(mdr.inventoryAnchorRetryPending);
 }
 
+#ifdef TPM_DBUS
+TEST_F(Mdrv2Fixture, MissingTableLeavesSmbiosTableUnreceived)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath,
+                                phosphor::smbios::defaultInventoryPath);
+
+    EXPECT_FALSE(mdr.smbiosTableReceived);
+    EXPECT_FALSE(mdr.platformHasTpm);
+}
+
+TEST_F(Mdrv2Fixture, StubTableMarksSmbiosTableReceived)
+{
+    std::string path = "/tmp/smbios2_tpm_test_" + std::to_string(getpid());
+    ASSERT_TRUE(writeMinimalSmbiosStub(path)) << "write stub to " << path;
+
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, path,
+                                phosphor::smbios::defaultObjectPath,
+                                phosphor::smbios::defaultInventoryPath);
+
+    EXPECT_TRUE(mdr.smbiosTableReceived);
+
+    std::remove(path.c_str());
+}
+
+class TpmUpdateTest : public Mdrv2Fixture
+{
+  protected:
+    static constexpr const char* mb = phosphor::smbios::defaultInventoryPath;
+
+    // Puts one type 43 record at the start of the table, or clears it.
+    static void setTpmRecord(phosphor::smbios::MDRV2& mdr, bool present)
+    {
+        uint8_t* storage = mdr.smbiosDir.dir[smbiosDirIndex].dataStorage;
+        std::fill_n(storage, 64, 0);
+        if (present)
+        {
+            storage[0] = tpmDeviceType;
+            storage[1] = 28;
+        }
+    }
+};
+
+TEST_F(TpmUpdateTest, NoDeclarationNoRecordPublishesNothing)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    mdr.smbiosTableReceived = true;
+    setTpmRecord(mdr, false);
+
+    mdr.updateTpms(mb);
+
+    EXPECT_TRUE(mdr.tpms.empty());
+}
+
+TEST_F(TpmUpdateTest, DeclaredTpmEnabledBeforeAnyTable)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    mdr.platformHasTpm = true;
+
+    mdr.updateTpms(mb);
+
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+    EXPECT_TRUE(mdr.tpms[0]->isEnabled());
+    ASSERT_NE(mdr.tpms[0]->componentIntegrity(), nullptr);
+    EXPECT_TRUE(mdr.tpms[0]->componentIntegrity()->enabled());
+}
+
+TEST_F(TpmUpdateTest, DeclaredTpmDisabledByTableWithoutRecord)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    mdr.platformHasTpm = true;
+    mdr.smbiosTableReceived = true;
+    setTpmRecord(mdr, false);
+
+    mdr.updateTpms(mb);
+
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+    EXPECT_FALSE(mdr.tpms[0]->isEnabled());
+    EXPECT_FALSE(mdr.tpms[0]->componentIntegrity()->enabled());
+}
+
+// A table that agentSynchronizeData rejected is not read for TPM records.
+TEST_F(TpmUpdateTest, RejectedTableRecordsIgnored)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    setTpmRecord(mdr, true);
+
+    mdr.updateTpms(mb);
+    EXPECT_TRUE(mdr.tpms.empty());
+
+    mdr.platformHasTpm = true;
+    mdr.updateTpms(mb);
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+    EXPECT_TRUE(mdr.tpms[0]->isEnabled());
+}
+
+// The table created TPM_0 before the configuration lookup replied; a later
+// table without the record must disable it, not remove it.
+TEST_F(TpmUpdateTest, TableFirstThenDisabledKeepsDeclaredTpm)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    mdr.smbiosTableReceived = true;
+    setTpmRecord(mdr, true);
+    mdr.updateTpms(mb);
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+    EXPECT_TRUE(mdr.tpms[0]->isEnabled());
+
+    mdr.platformHasTpm = true; // configuration lookup replied
+    setTpmRecord(mdr, false);  // host disabled the TPM
+    mdr.updateTpms(mb);
+
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+    EXPECT_FALSE(mdr.tpms[0]->isEnabled());
+}
+
+// Without a configuration record a TPM that leaves the table is removed, as
+// before.
+TEST_F(TpmUpdateTest, UndeclaredTpmRemovedWhenRecordGoes)
+{
+    auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);
+    phosphor::smbios::MDRV2 mdr(io, conn, objServer, "/nonexistent/smbios2",
+                                phosphor::smbios::defaultObjectPath, mb);
+    mdr.smbiosTableReceived = true;
+    setTpmRecord(mdr, true);
+    mdr.updateTpms(mb);
+    ASSERT_EQ(mdr.tpms.size(), 1u);
+
+    setTpmRecord(mdr, false);
+    mdr.updateTpms(mb);
+
+    EXPECT_TRUE(mdr.tpms.empty());
+}
+#endif
+
 TEST_F(Mdrv2Fixture, ConstructorWithCustomObjectPathRunsPlaceGetRecordTypePath)
 {
     auto objServer = std::make_shared<sdbusplus::asio::object_server>(conn);

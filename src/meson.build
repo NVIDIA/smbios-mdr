@@ -26,6 +26,7 @@ executable(
     'chassisCpu.cpp',
     'nvidia_firmware_inventory.cpp',
     pcie_device_src,
+    'tpm_integrity.cpp',
     cpp_args: cpp_args_smbios,
     dependencies: [
         boost_dep,
