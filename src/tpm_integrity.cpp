@@ -56,7 +56,7 @@ constexpr const char* certInterface = "xyz.openbmc_project.Certs.Certificate";
 constexpr std::string_view certManagerService =
     "xyz.openbmc_project.Certs.Manager.Tpm.";
 
-constexpr const char* assocCertForward = "responder_identitified_by";
+constexpr const char* assocCertForward = "responder_identified_by";
 constexpr const char* assocCertReverse = "identifying_responder";
 constexpr const char* assocReportingForward = "reporting";
 constexpr const char* assocReportingReverse = "reported_by";

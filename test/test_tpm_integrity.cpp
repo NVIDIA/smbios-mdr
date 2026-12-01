@@ -320,7 +320,7 @@ TEST_F(TpmIntegrityTest, UnreachableCertManagerKeepsLinks)
     runFor(std::chrono::milliseconds(500));
 
     EXPECT_EQ(integrity->certPaths.size(), 1u);
-    EXPECT_TRUE(hasAssociation(*integrity, "responder_identitified_by",
+    EXPECT_TRUE(hasAssociation(*integrity, "responder_identified_by",
                                "/xyz/openbmc_project/certs/tpm/TPM_T/1"));
 }
 
@@ -338,17 +338,17 @@ TEST_F(TpmIntegrityTest, ApplyCertificatesFollowsManager)
 
     auto integrity = make();
     integrity->applyCertificates(objects);
-    EXPECT_TRUE(hasAssociation(*integrity, "responder_identitified_by",
-                               manager + "/1"));
-    EXPECT_FALSE(hasAssociation(*integrity, "responder_identitified_by",
+    EXPECT_TRUE(
+        hasAssociation(*integrity, "responder_identified_by", manager + "/1"));
+    EXPECT_FALSE(hasAssociation(*integrity, "responder_identified_by",
                                 manager + "/csr"));
     // The other links stay.
     EXPECT_TRUE(hasAssociation(*integrity, "reporting", inventory));
 
     integrity->applyCertificates({});
     EXPECT_TRUE(integrity->certPaths.empty());
-    EXPECT_FALSE(hasAssociation(*integrity, "responder_identitified_by",
-                                manager + "/1"));
+    EXPECT_FALSE(
+        hasAssociation(*integrity, "responder_identified_by", manager + "/1"));
 }
 
 // A certificate added under the TPM's certificate manager is linked once the
@@ -369,8 +369,8 @@ TEST_F(TpmIntegrityTest, CertManagerSignalLinksCertificate)
 
     runFor(std::chrono::milliseconds(500));
 
-    EXPECT_TRUE(hasAssociation(*integrity, "responder_identitified_by",
-                               manager + "/1"));
+    EXPECT_TRUE(
+        hasAssociation(*integrity, "responder_identified_by", manager + "/1"));
 }
 
 // Without inventory or system paths only the certificate links are kept, and
