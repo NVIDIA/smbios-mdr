@@ -16,6 +16,7 @@ executable(
     'firmware_inventory.cpp',
     'chassisCpu.cpp',
     'nvidia_firmware_inventory.cpp',
+    'tpm_integrity.cpp',
     cpp_args: cpp_args_smbios,
     dependencies: [
         boost_dep,

@@ -18,7 +18,14 @@
 #include "test_mock_helpers.hpp"
 #include "tpm.hpp"
 
+#include <unistd.h>
+
+#include <boost/asio/steady_timer.hpp>
+
+#include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <string>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -40,8 +47,15 @@ class TpmTest : public TestFixtureBase
         TestFixtureBase::SetUp();
     }
 
+    /** @brief Deliver pending D-Bus replies so their handlers are freed. */
     void TearDown() override
     {
+        boost::asio::steady_timer stop(*io, std::chrono::milliseconds(100));
+        stop.async_wait([this](const boost::system::error_code&) {
+            io->stop();
+        });
+        io->restart();
+        io->run();
         TestFixtureBase::TearDown();
     }
 };
@@ -55,9 +69,81 @@ TEST_F(TpmTest, ConstructorNoThrow)
     storage[28] = 0;
     storage[29] = 0;
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", 0,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", 0,
                 storage, "/xyz/openbmc_project/test/inventory/system");
     });
+}
+
+// The TPM decides Enabled from its own record: before any table it is
+// enabled, a table without its type 43 record disables it, a table with it
+// enables it.
+TEST_F(TpmTest, EnabledFollowsOwnRecord)
+{
+    std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
+    Tpm tpm(*conn, motherboard + "/tpm0", 0, nullptr, motherboard);
+    EXPECT_TRUE(tpm.isEnabled());
+
+    uint8_t noTpm[64] = {0};
+    tpm.tpmInfoUpdate(noTpm, motherboard);
+    EXPECT_FALSE(tpm.isEnabled());
+
+    uint8_t withTpm[64] = {0};
+    withTpm[0] = tpmDeviceType;
+    withTpm[1] = 28;
+    withTpm[8] = 2; // spec major
+    withTpm[9] = 0; // spec minor
+    tpm.tpmInfoUpdate(withTpm, motherboard);
+    EXPECT_TRUE(tpm.isEnabled());
+}
+
+#ifdef TPM_DBUS
+// The TPM's component integrity object follows the TPM: same Enabled state,
+// spec version from the TPM's own record.
+TEST_F(TpmTest, ComponentIntegrityFollowsTpm)
+{
+    std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
+    Tpm tpm(*conn, motherboard + "/TPM_0", 0, nullptr, motherboard);
+    const TpmIntegrity* integrity = tpm.componentIntegrity();
+    ASSERT_NE(integrity, nullptr);
+    EXPECT_EQ(integrity->id(), "TPM_0");
+    EXPECT_TRUE(integrity->enabled());
+
+    uint8_t noTpm[64] = {0};
+    tpm.tpmInfoUpdate(noTpm, motherboard);
+    EXPECT_FALSE(integrity->enabled());
+
+    uint8_t withTpm[64] = {0};
+    withTpm[0] = tpmDeviceType;
+    withTpm[1] = 28;
+    withTpm[8] = 2;
+    withTpm[9] = 0;
+    tpm.tpmInfoUpdate(withTpm, motherboard);
+    EXPECT_TRUE(integrity->enabled());
+    EXPECT_EQ(integrity->typeVersion(), "2.0");
+}
+#endif
+
+// The TPM is still published when its component integrity object cannot be.
+TEST_F(TpmTest, TpmPublishedWithoutComponentIntegrity)
+{
+    std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
+    TpmIntegrity existing(*conn, "TPM_9", motherboard + "/TPM_9", motherboard,
+                          std::filesystem::temp_directory_path() /
+                              ("tpm_test_" + std::to_string(getpid())));
+
+    Tpm tpm(*conn, motherboard + "/TPM_9", 0, nullptr, motherboard);
+    EXPECT_EQ(tpm.componentIntegrity(), nullptr);
+    EXPECT_TRUE(tpm.isEnabled());
+
+    uint8_t noTpm[64] = {0};
+    tpm.tpmInfoUpdate(noTpm, motherboard);
+    EXPECT_FALSE(tpm.isEnabled());
+
+    uint8_t withTpm[64] = {0};
+    withTpm[0] = tpmDeviceType;
+    withTpm[1] = 28;
+    tpm.tpmInfoUpdate(withTpm, motherboard);
+    EXPECT_TRUE(tpm.isEnabled());
 }
 
 TEST_F(TpmTest, TpmInfoUpdateNullStorage)
@@ -67,9 +153,18 @@ TEST_F(TpmTest, TpmInfoUpdateNullStorage)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
+}
+
+// A second update without a table keeps the TPM enabled and named.
+TEST_F(TpmTest, NullStorageUpdatedTwice)
+{
+    std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
+    Tpm tpm(*conn, motherboard + "/TPM_8", 0, nullptr, motherboard);
+    tpm.tpmInfoUpdate(nullptr, motherboard);
+    EXPECT_TRUE(tpm.isEnabled());
 }
 
 TEST_F(TpmTest, TpmInfoUpdateEmptyStorage)
@@ -79,7 +174,7 @@ TEST_F(TpmTest, TpmInfoUpdateEmptyStorage)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -120,7 +215,7 @@ TEST_F(TpmTest, TpmInfoUpdateWithValidDataTPM12)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -150,7 +245,7 @@ TEST_F(TpmTest, TpmInfoUpdateWithTPM20Data)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -175,7 +270,7 @@ TEST_F(TpmTest, TpmInfoUpdateMultipleTPMs)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
                 storage, motherboard);
     });
 }
@@ -198,7 +293,7 @@ TEST_F(TpmTest, TpmInfoUpdateNonPrintableVendorID)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -227,7 +322,7 @@ TEST_F(TpmTest, TpmInfoUpdateVendorMultipleNonPrintableReplacedWithDot)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -246,7 +341,7 @@ TEST_F(TpmTest, TpmInfoUpdateEmptyMotherboard)
     std::string motherboard = "";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -265,7 +360,7 @@ TEST_F(TpmTest, TpmInfoUpdateNullDuringIteration)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
                 storage, motherboard);
     });
 }
@@ -287,7 +382,7 @@ TEST_F(TpmTest, TpmInfoUpdateNullDuringIterationLine47)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm1", tpmID,
                 storage, motherboard);
     });
 }
@@ -323,7 +418,7 @@ TEST_F(TpmTest, TpmVendorNonPrintable)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
                 storage, motherboard);
     });
 }
@@ -358,7 +453,7 @@ TEST_F(TpmTest, TpmFirmwareVersionTPM12)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
                 storage, motherboard);
     });
 }
@@ -393,7 +488,7 @@ TEST_F(TpmTest, TpmFirmwareVersionTPM20)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
                 storage, motherboard);
     });
 }
@@ -428,7 +523,7 @@ TEST_F(TpmTest, TpmFirmwareVersionUnknown)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
                 storage, motherboard);
     });
 }
@@ -463,7 +558,7 @@ TEST_F(TpmTest, EmptyMotherboardPath)
     std::string motherboard = "";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmId,
                 storage, motherboard);
     });
 }
@@ -504,7 +599,7 @@ TEST_F(TpmTest, TpmVendorNullTerminatedEarly)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -545,7 +640,7 @@ TEST_F(TpmTest, TpmFirmwareVersionOtherSpec)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -581,7 +676,7 @@ TEST_F(TpmTest, TpmDescriptionEmpty)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -615,7 +710,7 @@ TEST_F(TpmTest, TpmVendorAllPrintable)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -644,7 +739,7 @@ TEST_F(TpmTest, TpmFirmwareVersionSpec1Format)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -673,7 +768,7 @@ TEST_F(TpmTest, TpmFirmwareVersionSpec2Format)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }
@@ -699,7 +794,7 @@ TEST_F(TpmTest, TpmFirmwareVersionSpecUnknown)
     std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
 
     EXPECT_NO_THROW({
-        Tpm tpm(*bus, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
+        Tpm tpm(*conn, "/xyz/openbmc_project/test/inventory/system/tpm0", tpmID,
                 storage, motherboard);
     });
 }

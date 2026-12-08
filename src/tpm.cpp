@@ -16,13 +16,13 @@
  */
 #include "tpm.hpp"
 
-#include "mdrv2.hpp"
+#include <phosphor-logging/lg2.hpp>
 
+#include <cctype>
 #include <cstddef>
-#include <fstream>
-#include <iomanip>
-#include <iostream>
+#include <filesystem>
 #include <sstream>
+
 namespace phosphor
 {
 namespace smbios
@@ -34,36 +34,58 @@ void Tpm::tpmInfoUpdate(uint8_t* smbiosTableStorage,
     storage = smbiosTableStorage;
     motherboardPath = motherboard;
 
-    uint8_t* dataIn = storage;
-    // Require only the fixed fields we read; trailing OEM bytes are optional.
-    dataIn = getSMBIOSTypePtr(dataIn, tpmDeviceType, offsetof(TPMInfo, oem),
-                              storage + smbiosTableStorageSize);
-    if (dataIn == nullptr)
+    if (!integrity)
     {
+        try
+        {
+            integrity = std::make_unique<TpmIntegrity>(
+                bus, std::filesystem::path(objectPath).filename().string(),
+                objectPath, motherboardPath);
+        }
+        catch (const std::exception& e)
+        {
+            lg2::error("Failed to publish component integrity for {TPM}: {ERR}",
+                       "TPM", objectPath, "ERR", e.what());
+        }
+    }
+
+    trustedComponentType(trustedComponent::ComponentAttachType::Discrete);
+
+    // No table from the host yet: assume enabled until it reports otherwise.
+    if (storage == nullptr)
+    {
+        setEnabled(true);
+        if (prettyName().empty())
+        {
+            prettyName(std::filesystem::path(objectPath).filename().string());
+        }
         return;
     }
-    for (uint8_t index = 0; index < tpmId; index++)
+
+    // Require only the fixed fields we read; trailing OEM bytes are optional.
+    uint8_t* dataIn = getSMBIOSTypeIndexPtr(
+        storage, tpmDeviceType, tpmId, offsetof(TPMInfo, oem),
+        storage + smbiosTableStorageSize);
+    // A table without this TPM's type 43 record: the host disabled the TPM.
+    if (dataIn == nullptr)
     {
-        dataIn = smbiosNextPtr(dataIn, storage + smbiosTableStorageSize);
-        if (dataIn == nullptr)
-        {
-            return;
-        }
-        dataIn = getSMBIOSTypePtr(dataIn, tpmDeviceType, offsetof(TPMInfo, oem),
-                                  storage + smbiosTableStorageSize);
-        if (dataIn == nullptr)
-        {
-            return;
-        }
+        setEnabled(false);
+        return;
     }
     auto tpmInfo = reinterpret_cast<struct TPMInfo*>(dataIn);
 
     present(true);
+    setEnabled(true);
     purpose(softwareversion::VersionPurpose::Other);
     tpmVendor(tpmInfo);
     tpmFirmwareVersion(tpmInfo);
     tpmDescription(tpmInfo->description, tpmInfo->length, dataIn);
-    trustedComponentType(trustedComponent::ComponentAttachType::Discrete);
+    if (integrity)
+    {
+        integrity->update(motherboardPath,
+                          std::to_string(tpmInfo->specMajor) + "." +
+                              std::to_string(tpmInfo->specMinor));
+    }
 }
 
 void Tpm::tpmVendor(const struct TPMInfo* tpmInfo)

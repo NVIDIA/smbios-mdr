@@ -25,6 +25,7 @@
 #include <xyz/openbmc_project/Smbios/MDR_V2/error.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 
@@ -436,6 +437,58 @@ void MDRV2::onInventoryAnchorRetry(boost::system::error_code ec)
     ++inventoryAnchorRetryCount;
     systemInfoUpdate();
 }
+
+#ifdef TPM_DBUS
+void MDRV2::lookupConfiguredTpm()
+{
+    bus->async_method_call(
+        [this](const boost::system::error_code& ec,
+               const std::vector<std::string>& paths) {
+            if (ec || paths.empty() || platformHasTpm)
+            {
+                return;
+            }
+            platformHasTpm = true;
+            systemInfoUpdate();
+        },
+        mapperBusName, mapperPath, mapperInterface, "GetSubTreePaths",
+        std::string(defaultInventoryPath), 0,
+        std::vector<std::string>{tpmConfigInterface});
+}
+
+void MDRV2::updateTpms(const std::string& motherboard)
+{
+    size_t count = smbiosTableReceived
+                       ? getTotalSmbiosEntries(tpmDeviceType).value_or(0)
+                       : 0;
+    // A declared TPM is kept while the host reports none; it then reports
+    // itself disabled.
+    if (count == 0 && platformHasTpm)
+    {
+        count = 1;
+    }
+    if (count < tpms.size())
+    {
+        tpms.resize(count);
+    }
+
+    uint8_t* table = smbiosTableReceived
+                         ? smbiosDir.dir[smbiosDirIndex].dataStorage
+                         : nullptr;
+    for (size_t index = 0; index < count; index++)
+    {
+        if (index < tpms.size())
+        {
+            tpms[index]->tpmInfoUpdate(table, motherboard);
+            continue;
+        }
+        std::string path =
+            getObjectPath(smbiosInventoryPath, motherboard, tpmSuffix, index);
+        tpms.emplace_back(std::make_unique<phosphor::smbios::Tpm>(
+            *bus, path, static_cast<uint8_t>(index), table, motherboard));
+    }
+}
+#endif // TPM_DBUS
 
 void MDRV2::systemInfoUpdate()
 {
@@ -850,35 +903,7 @@ void MDRV2::systemInfoUpdate()
     }
 
 #ifdef TPM_DBUS
-
-    num = getTotalSmbiosEntries(tpmDeviceType);
-    if (!num)
-    {
-        lg2::error("get tpm failed");
-        return;
-    }
-    // In case the new size is smaller than old, trim the vector
-    if (*num < tpms.size())
-    {
-        tpms.resize(*num);
-    }
-
-    for (unsigned int index = 0; index < *num; index++)
-    {
-        std::string path = getObjectPath(smbiosInventoryPath, motherboardPath,
-                                         tpmSuffix, index);
-        if (index + 1 > tpms.size())
-        {
-            tpms.emplace_back(std::make_unique<phosphor::smbios::Tpm>(
-                *bus, path, index, smbiosDir.dir[smbiosDirIndex].dataStorage,
-                motherboardPath));
-        }
-        else
-        {
-            tpms[index]->tpmInfoUpdate(
-                smbiosDir.dir[smbiosDirIndex].dataStorage, motherboardPath);
-        }
-    }
+    updateTpms(motherboardPath);
 #endif
 
 #ifdef FIRMWARE_INVENTORY_DBUS
@@ -1066,6 +1091,8 @@ bool MDRV2::agentSynchronizeData()
         lg2::error("SMBIOS data size exceeds storage capacity");
         return false;
     }
+
+    smbiosTableReceived = true;
 
     if (0 == static_cast<uint8_t>(sdbusplus::server::xyz::openbmc_project::
                                       smbios::MDRV2::directoryEntries()))

@@ -26,6 +26,7 @@ main_app_sources = [
     'pcieslot',
     'system',
     'tpm',
+    'tpm_integrity',
 ]
 mdrv2_dep_sources = [
     '../src/mdrv2.cpp',
@@ -34,6 +35,7 @@ mdrv2_dep_sources = [
     '../src/system.cpp',
     '../src/pcieslot.cpp',
     '../src/tpm.cpp',
+    '../src/tpm_integrity.cpp',
     '../src/firmware_inventory.cpp',
     '../src/chassisCpu.cpp',
     '../src/nvidia_firmware_inventory.cpp',
@@ -71,6 +73,12 @@ foreach name : main_app_sources
             ]
         elif name == 'baseboard'
             _sources = ['test_baseboard.cpp']
+        elif name == 'tpm'
+            _sources = [
+                'test_tpm.cpp',
+                '../src/tpm.cpp',
+                '../src/tpm_integrity.cpp',
+            ]
         else
             _sources = ['test_' + name + '.cpp', '../src/' + name + '.cpp']
         endif

@@ -104,12 +104,21 @@ class AnchorMapper
                 auto iface =
                     server->add_interface(phosphor::smbios::mapperPath,
                                           phosphor::smbios::mapperInterface);
-                iface->register_method("GetSubTreePaths",
-                                       [this](const std::string&, int32_t,
-                                              const std::vector<std::string>&) {
-                                           ++queries;
-                                           return paths;
-                                       });
+                iface->register_method(
+                    "GetSubTreePaths",
+                    [this](const std::string&, int32_t,
+                           const std::vector<std::string>& interfaces) {
+                        if (std::ranges::find(
+                                interfaces,
+                                phosphor::smbios::tpmConfigInterface) !=
+                            interfaces.end())
+                        {
+                            ++tpmQueries;
+                            return std::vector<std::string>{};
+                        }
+                        ++queries;
+                        return paths;
+                    });
                 iface->register_method(
                     "GetSubTree", [](const std::string&, int32_t,
                                      const std::vector<std::string>&) {
@@ -156,6 +165,7 @@ class AnchorMapper
     }
 
     std::atomic<size_t> queries{0};
+    std::atomic<size_t> tpmQueries{0};
 
   private:
     void sendAnnouncement(const std::string& path, bool anchor,
@@ -225,6 +235,7 @@ TEST_F(InventoryAnchorTest, StartupMatchStopsAfterAnchorDiscovery)
     mdr.inventoryAnchorRetryCount = mdr.inventoryAnchorRetryLimit;
     mdr.inventoryAnchorRetryExhausted = true;
     const auto queriesBeforeAnchor = mapper.queries.load();
+    const auto tpmQueriesBeforeAnchor = mapper.tpmQueries.load();
     mapper.announce(anchorPath, true);
     // Dispatch the signal, but stop well before the retry timer can fire.
     runFor(signalDrainWait);
@@ -238,6 +249,9 @@ TEST_F(InventoryAnchorTest, StartupMatchStopsAfterAnchorDiscovery)
     EXPECT_FALSE(mdr.inventoryAnchorRetryPending);
     EXPECT_FALSE(mdr.inventoryAnchorRetryExhausted);
     EXPECT_EQ(mdr.inventoryAnchorRetryCount, 0u);
+    // The configured TPM lookup runs once at start, not per inventory pass.
+    EXPECT_EQ(mapper.tpmQueries.load(), tpmQueriesBeforeAnchor);
+    const auto tpmQueriesAfterAnchor = mapper.tpmQueries.load();
 
     // A later startup-matching announcement must not query or rebuild
     // inventory.
@@ -248,6 +262,7 @@ TEST_F(InventoryAnchorTest, StartupMatchStopsAfterAnchorDiscovery)
     EXPECT_EQ(mapper.queries.load(), queries);
     EXPECT_EQ(mdr.system.get(), system);
     EXPECT_FALSE(mdr.inventoryAnchorRetryPending);
+    EXPECT_EQ(mapper.tpmQueries.load(), tpmQueriesAfterAnchor);
 
     // An explicit data refresh still uses the normal inventory update path.
     mdr.systemInfoUpdate();
