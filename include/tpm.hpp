@@ -25,6 +25,10 @@
 #include <xyz/openbmc_project/Object/Enable/server.hpp>
 #include <xyz/openbmc_project/Software/Version/server.hpp>
 
+#include <string>
+#include <tuple>
+#include <vector>
+
 namespace phosphor
 {
 
@@ -45,7 +49,7 @@ constexpr uint8_t tpmMajorVersion2 = 0x02;
 
 class Tpm :
     sdbusplus::server::object_t<trustedComponent, asset, Item, softwareversion,
-                                enable>
+                                enable, AssociationIntf>
 {
   public:
     Tpm() = delete;
@@ -59,8 +63,8 @@ class Tpm :
         const uint8_t tpmID, uint8_t* smbiosTableStorage,
         const std::string& motherboard) :
         sdbusplus::server::object_t<trustedComponent, asset, Item,
-                                    softwareversion, enable>(bus,
-                                                             objPath.c_str()),
+                                    softwareversion, enable, AssociationIntf>(
+            bus, objPath.c_str()),
         bus(bus), tpmId(tpmID), storage(smbiosTableStorage),
         motherboardPath(motherboard), objectPath(objPath)
     {
@@ -81,6 +85,13 @@ class Tpm :
     const TpmIntegrity* componentIntegrity() const
     {
         return integrity.get();
+    }
+
+    /** @brief The associations published on this TPM's object. */
+    std::vector<std::tuple<std::string, std::string, std::string>>
+        tpmAssociations() const
+    {
+        return associations();
     }
 
   private:

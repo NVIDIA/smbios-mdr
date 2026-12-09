@@ -34,6 +34,14 @@ void Tpm::tpmInfoUpdate(uint8_t* smbiosTableStorage,
     storage = smbiosTableStorage;
     motherboardPath = motherboard;
 
+    // The board that physically holds the TPM.
+    std::vector<std::tuple<std::string, std::string, std::string>> assocs;
+    if (!motherboardPath.empty())
+    {
+        assocs.emplace_back("contained_by", "containing", motherboardPath);
+    }
+    associations(std::move(assocs));
+
     if (!integrity)
     {
         try
