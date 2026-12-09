@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -178,6 +179,26 @@ TEST_F(TpmTest, NullStorageUpdatedTwice)
     Tpm tpm(*conn, motherboard + "/TPM_8", 0, nullptr, motherboard);
     tpm.tpmInfoUpdate(nullptr, motherboard);
     EXPECT_TRUE(tpm.isEnabled());
+}
+
+// The TPM is contained by the board passed in, also after an update moves it.
+TEST_F(TpmTest, ContainedByMotherboard)
+{
+    std::string motherboard = "/xyz/openbmc_project/test/inventory/system";
+    Tpm tpm(*conn, motherboard + "/TPM_7", 0, nullptr, motherboard);
+    using Assoc = std::tuple<std::string, std::string, std::string>;
+    EXPECT_THAT(tpm.tpmAssociations(),
+                ::testing::ElementsAre(
+                    Assoc{"contained_by", "containing", motherboard}));
+
+    std::string board = "/xyz/openbmc_project/test/inventory/Chassis_0";
+    tpm.tpmInfoUpdate(nullptr, board);
+    EXPECT_THAT(
+        tpm.tpmAssociations(),
+        ::testing::ElementsAre(Assoc{"contained_by", "containing", board}));
+
+    tpm.tpmInfoUpdate(nullptr, "");
+    EXPECT_TRUE(tpm.tpmAssociations().empty());
 }
 
 TEST_F(TpmTest, TpmInfoUpdateEmptyStorage)
